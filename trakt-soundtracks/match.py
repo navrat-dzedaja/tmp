@@ -158,7 +158,8 @@ def deezer_search(http, t):
             if t["typ"] == "film":
                 sure = t["rok"] and abs(year - t["rok"]) <= 1 and not numbered
             else:
-                sure = t["rok"] and t["rok"] - 1 <= year <= t["rok"] + 15 and len(want) > 1
+                sure = (t["rok"] and t["rok"] - 1 <= year <= t["rok"] + 15 and len(want) > 1
+                        and not re.search(r"motion picture|film|movie", title, re.I))
             if years and t["rok"] not in years and t["typ"] == "film":
                 sure = False
             key = " ".join(w for w in got if w not in ("the", "a"))
