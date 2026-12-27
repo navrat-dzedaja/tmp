@@ -116,6 +116,20 @@ def norm(s):
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
+ALBUM_FILLER = set("""a an and the of from for by to in on original motion picture film movie soundtrack ost score music
+album series tv television netflix amazon prime hbo limited deluxe expanded edition extended version complete remastered
+anniversary mgm vol volume official""".split())
+
+
+def album_words(s):
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower().replace("'", "")
+    return set(re.findall(r"[a-z0-9]+", s)) - ALBUM_FILLER
+
+
+def is_score(name):
+    return bool(re.search(r"\bscore\b", name, re.I))
+
+
 def candidates(sp, row, market):
     """ID alb od nejspolehlivějšího: přímý odkaz, čárový kód, hledání podle názvu a interpreta."""
     if row["spotify_id"]:
@@ -126,14 +140,18 @@ def candidates(sp, row, market):
 
     upc = re.sub(r"\D", "", row["upc"])
     for code in dict.fromkeys([upc, upc.lstrip("0"), upc.zfill(13)] if upc else []):
-        yield from (a["id"] for a in search(f"upc:{code}", 1) if a)
+        # Kód může být v databázi chybně, název se musí aspoň překrývat.
+        yield from (a["id"] for a in search(f"upc:{code}", 1)
+                    if album_words(a["name"]) & (album_words(row["album"]) | album_words(row["nazev"])))
     various = norm(row["interpret"]) == "various artists"
     first = re.split(r",|&| feat| and ", row["interpret"])[0].strip()
     for q in (f'{row["album"]} {"" if various else first}', f'album:"{row["nazev"]}"' + ("" if various else f' artist:"{first}"')):
         for a in search(q, 10):
+            if not is_score(a["name"]) == is_score(row["album"]) and various:
+                continue
             artists = {norm(x["name"]) for x in a["artists"]}
             same_artist = various or any(x and x in norm(row["interpret"]) for x in artists)
-            if norm(a["name"]) == norm(row["album"]) and same_artist and a["total_tracks"] > 3:
+            if album_words(a["name"]) == album_words(row["album"]) and same_artist and a["total_tracks"] > 3:
                 yield a["id"]
 
 
