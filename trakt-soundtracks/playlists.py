@@ -116,34 +116,56 @@ def norm(s):
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split())
 
 
-def find_album(sp, row):
+def candidates(sp, row, market):
+    """ID alb od nejspolehlivějšího: přímý odkaz, čárový kód, hledání podle názvu a interpreta."""
     if row["spotify_id"]:
-        return row["spotify_id"]
+        yield row["spotify_id"]
+
+    def search(q, limit):
+        return sp.call("GET", "search", q=q[:250], type="album", limit=limit, market=market)["albums"]["items"]
+
     upc = re.sub(r"\D", "", row["upc"])
     for code in dict.fromkeys([upc, upc.lstrip("0"), upc.zfill(13)] if upc else []):
-        items = sp.call("GET", "search", q=f"upc:{code}", type="album", limit=1)["albums"]["items"]
-        if items:
-            return items[0]["id"]
-    q = f'{row["album"]} {row["interpret"]}'[:240]
-    for a in sp.call("GET", "search", q=q, type="album", limit=10)["albums"]["items"]:
-        artists = {norm(x["name"]) for x in a["artists"]}
-        same_artist = any(x and x in norm(row["interpret"]) for x in artists) or "various artists" in artists
-        if norm(a["name"]) == norm(row["album"]) and same_artist and a["total_tracks"] > 3:
-            return a["id"]
-    return None
+        yield from (a["id"] for a in search(f"upc:{code}", 1) if a)
+    various = norm(row["interpret"]) == "various artists"
+    first = re.split(r",|&| feat| and ", row["interpret"])[0].strip()
+    for q in (f'{row["album"]} {"" if various else first}', f'album:"{row["nazev"]}"' + ("" if various else f' artist:"{first}"')):
+        for a in search(q, 10):
+            artists = {norm(x["name"]) for x in a["artists"]}
+            same_artist = various or any(x and x in norm(row["interpret"]) for x in artists)
+            if norm(a["name"]) == norm(row["album"]) and same_artist and a["total_tracks"] > 3:
+                yield a["id"]
 
 
-def album_tracks(sp, album_id):
-    out, offset = [], 0
+def album_tracks(sp, album_id, market):
+    """(přehratelné skladby, počet všech)"""
+    out, total, offset = [], 0, 0
     while True:
-        page = sp.call("GET", f"albums/{album_id}/tracks", limit=50, offset=offset)
+        page = sp.call("GET", f"albums/{album_id}/tracks", limit=50, offset=offset, market=market)
         if page is None:
-            return None
-        out += [[t["uri"], f'{norm(t["name"])}|{norm(t["artists"][0]["name"])}'] for t in page["items"]
-                if t and t.get("is_playable", True)]
+            return [], 0
+        items = [t for t in page["items"] if t]
+        total += len(items)
+        out += [[t["uri"], f'{norm(t["name"])}|{norm(t["artists"][0]["name"])}'] for t in items
+                if t.get("is_playable", True)]
         offset += 50
         if not page.get("next"):
-            return out
+            return out, total
+
+
+def find_tracks(sp, row, market):
+    """Skladby prvního vydání, které jde v dané zemi aspoň z poloviny přehrát; jinak nejúplnějšího."""
+    best, seen = [], set()
+    for aid in candidates(sp, row, market):
+        if aid in seen:
+            continue
+        seen.add(aid)
+        tracks, total = album_tracks(sp, aid, market)
+        if len(tracks) > len(best):
+            best = tracks
+        if tracks and len(tracks) * 2 >= total:
+            return tracks
+    return best
 
 
 def main():
@@ -151,6 +173,7 @@ def main():
     ap.add_argument("csv", nargs="?", default="soundtracky.csv")
     ap.add_argument("--client-id", default=os.environ.get("SPOTIFY_CLIENT_ID"))
     ap.add_argument("--na-album", type=int, default=0, metavar="N", help="nejvýš N skladeb z alba (výchozí: všechny)")
+    ap.add_argument("--zeme", default="CZ", help="země účtu, podle ní se vynechají nepřehratelné skladby (výchozí CZ)")
     ap.add_argument("--manual", action="store_true", help="adresu po přihlášení vložit ručně")
     ap.add_argument("--dry-run", action="store_true", help="jen vyhledat, nic nevytvářet")
     args = ap.parse_args()
@@ -168,8 +191,7 @@ def main():
     for n, row in enumerate(rows, 1):
         key = "|".join([row["spotify_id"], row["upc"], row["album"], row["interpret"]])
         if key not in cache:
-            aid = find_album(sp, row)
-            cache[key] = album_tracks(sp, aid) if aid else None
+            cache[key] = find_tracks(sp, row, args.zeme)
             save_json("spotify-cache.json", cache)
         tracks = cache[key]
         if not tracks:
