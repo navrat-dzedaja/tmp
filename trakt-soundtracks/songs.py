@@ -42,7 +42,7 @@ def fits(name, t):
                 return False
         elif re.fullmatch(r"[ivx]+", w) or w.isdigit() and t["typ"] == "film":  # jiný díl, např. Lupin III
             return False
-        elif w not in OK and not re.fullmatch(r"s\d+(e\d+)?", w):
+        elif w not in OK and not re.fullmatch(r"s?\d+(e\d+)?", w):
             return False
     return bool(MARK.search(name))
 
