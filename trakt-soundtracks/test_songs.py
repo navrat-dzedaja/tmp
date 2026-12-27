@@ -19,6 +19,7 @@ class Fits(unittest.TestCase):
         self.check(False, "Joker Season 1 soundtrack", "Joker", "film", 2019)
         self.check(False, "Harry Potter and the Cursed Child soundtrack", "Harry Potter")
         self.check(False, "Mr. Robot", "Mr. Robot")
+        self.check(False, "Upgrade playlist", "Upgrade", "film", 2018)
 
 
 if __name__ == "__main__":

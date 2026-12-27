@@ -10,6 +10,7 @@ from pathlib import Path
 import match, playlists as P
 
 MARK = re.compile(r"soundtrack|\bost\b|\bsongs?\b|\bmusic\b|\bscore\b|playlist|hudba|pisnicky", re.I)
+STRONG = re.compile(r"soundtrack|\bost\b|\bscore\b", re.I)
 BAD = re.compile(r"inspired|vibes?|\bedits?\b|bangers|\bbest\b|cover|karaoke|lo-?fi|slowed|sped|remix|piano|"
                  r"similar|\blike\b|reminds?|trailer|podcast|audiobook|fan ?made|favou?rites?|unreleased|\bgame\b", re.I)
 OK = match.FILLER | set("""all every full entire whole ultimate song seasons s show shows playlist featured heard with
@@ -44,7 +45,15 @@ def fits(name, t):
             return False
         elif w not in OK and not re.fullmatch(r"s?\d+(e\d+)?", w):
             return False
-    return bool(MARK.search(name))
+    # Jednoslovný název (Upgrade, After...) potřebuje jasnější označení než "playlist" nebo "songs".
+    return bool((STRONG if len(want) == 1 else MARK).search(name))
+
+
+def weak(p, t):
+    """Podezřelý playlist: na film moc dlouhý, nebo mu chybí člen z názvu (The Get Out x Get Out)."""
+    w = match.words(t["nazev"])
+    return (t["typ"] == "film" and len(p["songs"]) > 100
+            or w[0] in ("the", "a", "an") and len(w) < 4 and " ".join(w) not in " ".join(match.words(p["name"])))
 
 
 def total(p):
@@ -93,36 +102,49 @@ def main():
         for r in csv.DictReader(Path(args.soundtracky).read_text(encoding="utf-8-sig").splitlines()):
             if r["pouzit"] == "ano" and r["album"]:
                 by_title[r["typ"], r["nazev"], r["rok"]].append(r)
-    out, empty = [], []
+    titles.sort(key=lambda t: t["typ"] != "serial")  # seriály první, kvůli denní kvótě
+    out, empty, pending = [], [], []
     try:
         for n, t in enumerate(titles, 1):
-            songs = {}  # klíč skladby -> [uri, název, interpret, zdroje, je na oficiálním albu]
-            def add(track, source, official):
-                s = songs.setdefault(track[1], [track[0], track[2], track[3], [], False])
+            waiting = False
+            songs = {}  # klíč skladby -> [uri, název, interpret, zdroje, je na oficiálním albu, jen slabé zdroje]
+            def add(track, source, official, is_weak=False):
+                s = songs.setdefault(track[1], [track[0], track[2], track[3], [], False, True])
                 if source not in s[3]:
                     s[3].append(source)
                 s[4] |= official
+                s[5] &= is_weak
             for r in by_title[t["typ"], t["nazev"], str(t["rok"])]:
                 key = "|".join([r["spotify_id"], r["upc"], r["album"], r["interpret"]])
                 if key not in albums:
-                    albums[key] = P.find_tracks(sp, r, args.zeme)
-                for track in albums[key] or []:
+                    try:
+                        albums[key] = P.find_tracks(sp, r, args.zeme)
+                    except P.Quota:
+                        waiting = True
+                for track in albums.get(key) or []:
                     add(track, f'album: {r["album"]}', True)
             key = f'{t["typ"]}|{t["nazev"]}|{t["rok"]}'
             if key not in fans:
-                fans[key] = fan_playlists(sp, t, args.zeme)
-            for p in fans[key]:
+                try:
+                    fans[key] = fan_playlists(sp, t, args.zeme)
+                except P.Quota:
+                    waiting = True
+            for p in fans.get(key, []):
+                if not fits(p["name"], t):
+                    continue
                 for track in p["songs"]:
-                    add(track, f'playlist: {p["name"]} https://open.spotify.com/playlist/{p["id"]}', False)
+                    add(track, f'playlist: {p["name"]} https://open.spotify.com/playlist/{p["id"]}', False, weak(p, t))
             ambiguous = len(core(t["nazev"])) < 2 or same_name[(t["typ"], *core(t["nazev"]))] > 1
-            for uri, name, artist, sources, official in songs.values():
-                sure = "vysoka" if official or len(sources) > 1 and not ambiguous else \
-                       "nizka" if ambiguous and len(sources) == 1 else "stredni"
+            for uri, name, artist, sources, official, only_weak in songs.values():
+                sure = "vysoka" if official or len(sources) > 1 and not (ambiguous or only_weak) else \
+                       "nizka" if only_weak or ambiguous and len(sources) == 1 else "stredni"
                 q = urllib.parse.urlencode({"q": f"{artist} {name}"})
                 out.append([t["typ"], t["nazev"], t["rok"], name, artist, sure, len(sources),
                             "https://open.spotify.com/track/" + uri.split(":")[-1],
                             "https://music.youtube.com/search?" + q, " ; ".join(sources)])
-            if not songs:
+            if waiting:
+                pending.append(t)
+            elif not songs:
                 empty.append(t)
             if n % 20 == 0:
                 P.save_json(fan_file, fans)
@@ -137,6 +159,8 @@ def main():
         csv.writer(f).writerows([head, *out])
     with open(Path(args.out).with_name("nenalezeno.csv"), "w", newline="", encoding="utf-8-sig") as f:
         csv.writer(f).writerows([["typ", "nazev", "rok"], *([t["typ"], t["nazev"], t["rok"]] for t in empty)])
+    if pending:
+        print(f"Kvóta Spotify došla: {len(pending)} titulů ještě není úplných. Spusť skript znovu zítra, naváže.")
     for typ in ("film", "serial"):
         have = {(r[1], r[2]) for r in out if r[0] == typ}
         print(f'{typ}: skladby u {len(have)}/{sum(t["typ"] == typ for t in titles)} titulů, '

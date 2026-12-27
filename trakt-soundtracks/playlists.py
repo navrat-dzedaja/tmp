@@ -29,8 +29,13 @@ def load_json(path, default):
     return json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).exists() else default
 
 
+class Quota(SystemExit):
+    pass
+
+
 class Spotify:
     def __init__(self, client_id, token_file, manual):
+        self.blocked = set()  # druhy dotazů s vyčerpanou kvótou (vyhledávání ji má zvlášť)
         self.client_id, self.file, self.manual = client_id, token_file, manual
         self.token = load_json(token_file, None)
         if not self.token or self.token.get("client_id") != client_id:
@@ -82,6 +87,9 @@ class Spotify:
 
     def call(self, method, path, body=None, **params):
         url = f"{API}/{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
+        kind = path.split("/")[0]
+        if kind in self.blocked:
+            raise Quota(f"Spotify kvóta ({kind}) je vyčerpaná.")
         for attempt in range(6):
             if time.time() > self.token["expires"]:
                 self.token_request(grant_type="refresh_token", refresh_token=self.token["refresh"])
@@ -97,7 +105,9 @@ class Spotify:
                     return None
                 wait = int(e.headers.get("Retry-After") or 2 ** attempt)
                 if e.code == 429 and ("QUOTA_EXCEEDED" in text or wait > 300):
-                    raise SystemExit("Spotify kvóta je vyčerpaná. Spusť skript později znovu, naváže.")
+                    self.blocked.add(kind)
+                    raise Quota(f"Spotify kvóta ({kind}) je vyčerpaná, obnoví se asi za {wait / 3600:.1f} h. "
+                                "Spusť skript potom znovu, naváže.")
                 # Zápis po chybě serveru neopakujeme, mohl projít a vznikly by duplicity.
                 if e.code == 429 or (e.code >= 500 and method == "GET"):
                     time.sleep(wait + 1)
