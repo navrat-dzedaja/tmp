@@ -187,29 +187,6 @@ def find_tracks(sp, row, market):
     return best
 
 
-def export(path, songs, missing):
-    """CSV: skladby podle filmu/seriálu. Odkaz na YouTube je vyhledávání, ne konkrétní video."""
-    def youtube(text):
-        return "https://music.youtube.com/search?" + urllib.parse.urlencode({"q": text})
-
-    out, seen = [], set()
-    for row, (uri, key, name, artists) in songs:
-        title = (row["typ"], row["nazev"], row["rok"])
-        if (title, key) not in seen:
-            seen.add((title, key))
-            out.append([*title, name, artists, row["album"], "https://open.spotify.com/track/" + uri.split(":")[-1],
-                        youtube(f"{artists} {name}")])
-    for row in missing:
-        out.append([row["typ"], row["nazev"], row["rok"], "(není na Spotify)", row["interpret"], row["album"], "",
-                    youtube(f'{row["album"]} {row["interpret"]}')])
-    out.sort(key=lambda x: (x[0], x[1].lower(), x[2]))  # stabilní: pořadí na albu zůstává
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
-        w.writerow(["typ", "nazev", "rok", "skladba", "interpret", "album", "spotify", "youtube_hledani"])
-        w.writerows(out)
-    print(f"Zapsáno {len(out)} řádků pro {len({tuple(x[:3]) for x in out})} titulů do {path}")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("csv", nargs="?", default="soundtracky.csv")
@@ -217,7 +194,6 @@ def main():
     ap.add_argument("--na-album", type=int, default=0, metavar="N", help="nejvýš N skladeb z alba (výchozí: všechny)")
     ap.add_argument("--zeme", default="CZ", help="země účtu, podle ní se vynechají nepřehratelné skladby (výchozí CZ)")
     ap.add_argument("--manual", action="store_true", help="adresu po přihlášení vložit ručně")
-    ap.add_argument("--export", metavar="CSV", help="jen zapsat seznam skladeb s odkazy, nic nevytvářet")
     ap.add_argument("--dry-run", action="store_true", help="jen vyhledat, nic nevytvářet")
     args = ap.parse_args()
     if not args.client_id:
@@ -230,7 +206,7 @@ def main():
     sp = Spotify(args.client_id, "spotify-token.json", args.manual)
     cache = load_json("spotify-cache.json", {})
     state = load_json("spotify-playlists.json", {})
-    wanted, missing, songs = {}, [], []
+    wanted, missing = {}, []
     for n, row in enumerate(rows, 1):
         key = "|".join([row["spotify_id"], row["upc"], row["album"], row["interpret"]])
         if key not in cache:
@@ -240,16 +216,12 @@ def main():
         if not tracks:
             missing.append(row)
             continue
-        songs += [(row, t) for t in tracks[:args.na_album or None]]
         wanted.setdefault(row["typ"], []).extend(tracks[:args.na_album or None])
         if n % 25 == 0:
             print(f"  alba {n}/{len(rows)}", flush=True)
     print(f"Na Spotify nalezeno {len(rows) - len(missing)}/{len(rows)} alb.")
     for r in missing:
         print(f'  chybí: {r["nazev"]} – {r["album"]} {r["odkaz"]}')
-    if args.export:
-        export(args.export, songs, missing)
-        return
     for typ, tracks in wanted.items():
         lists = state.setdefault(typ, [])
         done_uri = {t[0] for p in lists for t in p["tracks"]}

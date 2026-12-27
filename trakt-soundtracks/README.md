@@ -15,6 +15,12 @@ Dva skripty v Pythonu 3.10+, bez dalších závislostí.
        python3 playlists.py soundtracky.csv --client-id TVOJE_CLIENT_ID
 
    Vytvoří soukromé playlisty pro filmy a seriály. Další spuštění přidá jen nové skladby.
-   Volby: `--zeme CZ` (podle ní se vynechají nepřehratelné skladby), `--export skladby.csv` (jen seznam skladeb s odkazy, bez playlistů), `--dry-run`, `--na-album N`, `--manual` (přihlášení na jiném zařízení).
+   Volby: `--zeme CZ` (podle ní se vynechají nepřehratelné skladby), `--dry-run`, `--na-album N`, `--manual` (přihlášení na jiném zařízení).
+
+3. **Seznam skladeb** podle filmu/seriálu s odkazy na Spotify a YouTube, bez vytváření playlistů:
+
+       python3 songs.py trakt-export.zip --soundtracky soundtracky.csv --client-id TVOJE_CLIENT_ID
+
+   Spojí oficiální alba s fanouškovskými playlisty na Spotify. Čísla dílů v těchto zdrojích nejsou.
 
 Export, CSV, cache i přihlašovací token jsou v `.gitignore`.
