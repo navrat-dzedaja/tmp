@@ -141,18 +141,13 @@ def is_score(name):
 
 
 def candidates(sp, row, market):
-    """ID alb od nejspolehlivějšího: přímý odkaz, čárový kód, hledání podle názvu a interpreta."""
+    """ID alb od nejspolehlivějšího: přímý odkaz, název a interpret, čárový kód."""
     if row["spotify_id"]:
         yield row["spotify_id"]
 
     def search(q, limit):
         return sp.call("GET", "search", q=q[:250], type="album", limit=limit, market=market)["albums"]["items"]
 
-    upc = re.sub(r"\D", "", row["upc"])
-    for code in dict.fromkeys([upc, upc.lstrip("0"), upc.zfill(13)] if upc else []):
-        # Kód může být v databázi chybně, název se musí aspoň překrývat.
-        yield from (a["id"] for a in search(f"upc:{code}", 1)
-                    if album_words(a["name"]) & (album_words(row["album"]) | album_words(row["nazev"])))
     various = norm(row["interpret"]) == "various artists"
     first = re.split(r",|&| feat| and ", row["interpret"])[0].strip()
     for q in (f'{row["album"]} {"" if various else first}', f'album:"{row["nazev"]}"' + ("" if various else f' artist:"{first}"')):
@@ -163,6 +158,11 @@ def candidates(sp, row, market):
             same_artist = various or any(x and x in norm(row["interpret"]) for x in artists)
             if album_words(a["name"]) == album_words(row["album"]) and same_artist and a["total_tracks"] > 3:
                 yield a["id"]
+    upc = re.sub(r"\D", "", row["upc"]).lstrip("0")
+    if upc:
+        # Kód může být v databázi chybně, název se musí aspoň překrývat.
+        yield from (a["id"] for a in search(f"upc:{upc}", 1)
+                    if album_words(a["name"]) & (album_words(row["album"]) | album_words(row["nazev"])))
 
 
 def album_tracks(sp, album_id, market):
